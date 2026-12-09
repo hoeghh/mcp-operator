@@ -1,0 +1,79 @@
+# Least-privilege RBAC for the bura-mcp server.
+#
+# Install everything into the namespace the server watches (WATCH_NAMESPACE).
+# If you run bura-mcp with its own ServiceAccount in a different namespace,
+# adjust the namespace fields below — note that Kubernetes cannot mount a
+# PersistentVolumeClaim across namespaces, so the execution namespace must be
+# the same namespace the agents' workspace PVCs live in.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bura-mcp
+  namespace: bura-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bura-mcp
+  namespace: bura-system
+rules:
+  # Watch BuraRunTask custom resources and expose them as MCP tools.
+  - apiGroups:
+      - bura.io
+    resources:
+      - buraruntasks
+    verbs:
+      - get
+      - list
+      - watch
+  # Verify the calling agent's workspace PVC exists before scheduling a Job.
+  - apiGroups:
+      - ""
+    resources:
+      - persistentvolumeclaims
+    verbs:
+      - get
+      - list
+      - watch
+  # Create, follow and clean up the batch/v1 Jobs that run the tasks.
+  - apiGroups:
+      - batch
+    resources:
+      - jobs
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+      - delete
+  # Follow the spawned pods and read the task-runner container's logs.
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - ""
+    resources:
+      - pods/log
+    verbs:
+      - get
+      - list
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bura-mcp
+  namespace: bura-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bura-mcp
+subjects:
+  - kind: ServiceAccount
+    name: bura-mcp
+    namespace: bura-system

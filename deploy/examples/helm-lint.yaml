@@ -1,0 +1,63 @@
+# Example BuraRunTask: lint a Helm chart from the agent's workspace.
+#
+# The agent's workspace PVC (identified by the X-Bura-Workspace-Claim request
+# header) is mounted read-only at /workspace inside the task container, and
+# `helm lint` runs against the chart path supplied as a tool argument.
+apiVersion: bura.io/v1alpha1
+kind: BuraRunTask
+metadata:
+  name: helm-lint
+  namespace: bura-system
+spec:
+  toolName: helm_lint
+  description: >-
+    Lint a Helm chart located in the agent workspace (/workspace). Pass the
+    path to the chart directory as chart_path, absolute or relative to
+    /workspace (e.g. /workspace/charts/mychart). Returns the helm lint
+    output; use this to validate chart structure, values and templates before
+    packaging or deploying.
+  timeoutSeconds: 120
+  maxOutputBytes: 16384
+  workspace:
+    enabled: true
+    mountPath: /workspace
+    readOnly: true
+  parameters:
+    - name: chart_path
+      type: string
+      description: >-
+        Path to the Helm chart directory, absolute or relative to /workspace.
+      required: true
+      envVar: CHART_PATH
+  runner:
+    image: alpine/helm:3.16.1
+    command:
+      - /bin/sh
+      - -c
+    # CHART_PATH is injected by Kubernetes as an environment variable and is
+    # quoted here so paths containing spaces are handled safely; bura-mcp
+    # never interpolates argument values into the command line itself.
+    args:
+      - 'cd /workspace && helm lint "${CHART_PATH}"'
+    # Least privilege: run as the nobody user. The workspace files the agent
+    # writes must be readable by this UID/GID (align with the agent's fsGroup
+    # or make files world-readable). Remove this block if your images run as
+    # root and you accept that trade-off.
+    securityContext:
+      runAsUser: 65534
+      fsGroup: 65534
+    # Optional: dedicate a ServiceAccount with no API permissions to the
+    # task. Create it in this namespace before enabling:
+    #   apiVersion: v1
+    #   kind: ServiceAccount
+    #   metadata:
+    #     name: bura-runner
+    #     namespace: bura-system
+    # serviceAccountName: bura-runner
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi

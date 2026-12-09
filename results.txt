@@ -1,0 +1,190 @@
+bura-mcp — Implementation & Verification Results
+=================================================
+Date: 2026-12-09
+Repo: /workspace
+Spec: SPEC.md (BuraRunTask -> MCP tool server)
+
+
+1. VERIFICATION RESULTS
+-----------------------
+All checks pass:
+
+  gofmt -l ./cmd ./internal   -> clean (no unformatted files)
+  go build ./...              -> OK
+  go vet ./...                -> OK
+  go test ./... -count=1      -> exit 0
+
+  go test output:
+    ?   	github.com/bura-io/bura-mcp/cmd/bura-mcp	[no test files]
+    ok  	github.com/bura-io/bura-mcp/internal/config	0.020s
+    ok  	github.com/bura-io/bura-mcp/internal/crd	0.011s
+    ok  	github.com/bura-io/bura-mcp/internal/executor	1.415s
+    ok  	github.com/bura-io/bura-mcp/internal/k8s	0.008s
+    ok  	github.com/bura-io/bura-mcp/internal/mcp	5.538s
+
+Test inventory: 55 test functions (many table-driven, expanding to
+~100 executed cases) across 5 packages, covering:
+  - crd:       spec defaults, explicit values, Validate() rules (15
+               mutations), deepcopy isolation, scheme registration
+  - config:    defaults, flag>env precedence, env fallbacks, error
+               cases, --help handling
+  - k8s:       DNS-1123 claim/namespace validation, PVC existence
+               checks, registry list/sync/sort, unconvertible-object
+               skipping, watch event handling (create/update/delete),
+               run-loop cancellation
+  - executor:  job construction (full field assertions, workspace
+               mount/readOnly/subPath, security contexts, env
+               injection, name sanitization), log tail-truncation and
+               capture caps, run lifecycle: success, failed pod,
+               timeout with cleanup, claim validation before
+               scheduling, workspace-disabled path, progress
+               transitions Pending->Running->Succeeded
+  - mcp:       JSON input-schema rendering, end-to-end server over the
+               in-process client (tools/list, tools/call success and
+               error paths), workspace-claim header resolution,
+               notifications/tools/list_changed on CR create/delete,
+               notifications/progress with _meta progress token,
+               argument validation, invalid-spec skip, duplicate
+               toolName collapse
+
+
+2. BUGS FOUND DURING VERIFICATION (and fixed)
+----------------------------------------------
+Production code:
+  - internal/config/config.go:101 — BURA_FALLBACK_WORKSPACE_CLAIM env
+    var was never applied (only the flag value was read). Fixed with
+    firstNonEmpty(flag, env).
+  - internal/k8s/registry.go:112 — UnstructuredList has no promoted
+    ResourceVersion field; switched to GetResourceVersion().
+  - Type errors surfaced by first real compilation:
+      * batchv1.JobSpec is a value, not a pointer (job.go)
+      * corev1 ReadOnly fields are bool, not *bool (job.go)
+      * ContainerStateTerminated has no Name field — used cs.Name
+        (executor.go)
+      * formatOutput returns 2 values, collectLogs declares 3 — split
+        the return (executor.go)
+      * unused crd import in executor_test.go
+      * podNameOf/pickPod argument mismatch in checkState (executor.go)
+
+Test-expectation bugs (production behavior was correct):
+  - crd/types_test.go — inverted IsRequired() assertion
+    (!(&Parameter{}).IsRequired() fired on the correct false result)
+  - executor/job_test.go — "invalid env var name" case asserted the
+    buildEnv defense-in-depth message, but Spec.Validate() correctly
+    rejects the same input first; expectation updated to the actual
+    error
+  - executor/job_test.go — job-name sanitization test used toolNames
+    ("Weird Tool_NAME!", 200 chars) that Validate() rejects before
+    sanitization is reachable; rewritten with valid names that still
+    exercise upper/underscore conversion and the 48-char cap
+
+Cleanup:
+  - Removed a stray bura-mcp build binary from the repo root; added
+    /bura-mcp to .gitignore
+  - go mod tidy moved k8s.io/api, k8s.io/apimachinery, k8s.io/client-go
+    from indirect to direct requires in go.mod
+
+
+3. REPOSITORY LAYOUT
+--------------------
+  cmd/bura-mcp/main.go                  entrypoint (config, clients,
+                                        registry, executor, server,
+                                        signal handling)
+  internal/config/config.go             flags + env resolution,
+                                        validation
+  internal/crd/                         BuraRunTask types, defaults,
+                                        Validate(), deepcopy, scheme
+                                        registration
+  internal/k8s/client.go                in-cluster/kubeconfig clients
+  internal/k8s/workspace.go             DNS-1123 claim/namespace
+                                        validation, PVC existence
+  internal/k8s/registry.go              dynamic-client list/watch loop
+                                        with backoff, task snapshot
+  internal/executor/logs.go             log capture cap + tail
+                                        truncation formatting
+  internal/executor/job.go              Job construction (env, PVC
+                                        mount, securityContext,
+                                        labels, generateName)
+  internal/executor/executor.go         run lifecycle: create Job ->
+                                        watch Job+Pod -> progress ->
+                                        collect logs -> cleanup
+  internal/mcp/schema.go                CR parameters -> JSON input
+                                        schema
+  internal/mcp/server.go                MCP server: tools/list,
+                                        tools/call, list_changed,
+                                        progress notifications,
+                                        argument validation
+  internal/mcp/transport.go             Streamable HTTP + stdio
+                                        transports
+  deploy/crd/buraruntask-crd.yaml       CRD with OpenAPI v3 validation
+  deploy/rbac.yaml                      ServiceAccount + Role +
+                                        RoleBinding (least privilege)
+  deploy/examples/helm-lint.yaml        example task CR
+  deploy/examples/trivy-fs-scan.yaml    example task CR
+  Dockerfile                             multi-stage, CGO_ENABLED=0,
+                                        FROM scratch, CA certs,
+                                        non-root 65532
+  Makefile                               all/vet/test/build/fmt/docker
+  README.md                              setup, architecture diagrams,
+                                        CR authoring guide, workspace
+                                        claim header configuration
+
+
+4. ASSUMPTIONS MADE
+-------------------
+Stack & versions:
+  1. Module path github.com/bura-io/bura-mcp (unspecified in SPEC).
+  2. Go directive 1.25.5, forced by mcp-go v1.8.0; the local go1.22.2
+     toolchain auto-switches via GOTOOLCHAIN=auto.
+  3. Pinned dependencies: mark3labs/mcp-go v1.8.0, k8s.io/client-go
+     v0.34.1.
+  4. CR watching uses a hand-rolled dynamic-client list->watch loop
+     (resourceVersion continuation, relist with 1s->30s exponential
+     backoff) instead of informers; the spec allowed either.
+
+Execution semantics:
+  5. Task failures are returned as isError:true tool results, never
+     protocol errors — including infra failures (job create denied,
+     claim missing), so the agent always gets readable text.
+  6. Required beats default: a parameter with required:true errors
+     when omitted even if it declares a default; optional-and-omitted
+     parameters get their CRD default injected as an env var.
+  7. runAsNonRoot:true is enforced only when
+     runner.securityContext.runAsUser is set, so root-based runner
+     images keep working.
+  8. The workspace PVC must exist in EXECUTION_NAMESPACE — Kubernetes
+     cannot mount claims cross-namespace, so that is where existence
+     is verified and where the mount resolves.
+  9. Duplicate spec.toolName across CRs: the first CR (name-sorted)
+     claims the tool; duplicates are logged and skipped rather than
+     crashing SetTools.
+  10. Log capture is capped at 64 MiB in memory (with a warning);
+      tail-truncation notices count against the maxOutputBytes budget
+      so results never exceed the declared cap.
+  11. generateName is sanitized to DNS-1123 (helm_lint ->
+      bura-task-helm-lint-: lowercase, '_'->'-', trimmed, 48-char
+      tool-name cap); label values truncate at 63 chars.
+
+Ops & defaults:
+  12. EXECUTION_NAMESPACE defaults to WATCH_NAMESPACE; config
+      precedence is flags > env > built-ins; all logging is JSON slog
+      to stderr so stdout stays clean for the stdio transport.
+  13. Client tuning: QPS 20 / Burst 50, User-Agent "bura-mcp".
+  14. Example CRs pin alpine/helm:3.16.1 and aquasec/trivy:0.58.0;
+      trivy is assumed shell-capable (documented distroless fallback
+      in the YAML), and serviceAccountName is commented out in
+      examples because a nonexistent SA would wedge pods in
+      CreateContainerConfigError.
+  15. Tests are designed around verified fake-clientset behavior
+      (canned "fake logs" body, no generateName/UID processing, no
+      watch replay), asserted explicitly rather than papered over.
+
+
+5. NEXT STEPS (optional)
+------------------------
+  - docker build -t bura-mcp .   (needs a Docker daemon; not available
+    in this sandbox)
+  - kubectl apply -f deploy/crd/buraruntask-crd.yaml
+  - kubectl apply -f deploy/rbac.yaml
+  - kubectl apply -f deploy/examples/helm-lint.yaml
+  - WATCH_NAMESPACE=<ns> EXECUTION_NAMESPACE=<ns> ./bura-mcp

@@ -1,0 +1,256 @@
+# CustomResourceDefinition for BuraRunTask (bura.io/v1alpha1).
+#
+# Each BuraRunTask in the watched namespace is exposed by bura-mcp as exactly
+# one MCP tool. Invoking the tool spawns a batch/v1 Job that runs the task
+# with the calling agent's workspace PVC mounted.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: buraruntasks.bura.io
+spec:
+  group: bura.io
+  names:
+    kind: BuraRunTask
+    listKind: BuraRunTaskList
+    plural: buraruntasks
+    singular: buraruntask
+    shortNames:
+      - brt
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - name: Tool
+          type: string
+          jsonPath: .spec.toolName
+        - name: Timeout
+          type: integer
+          jsonPath: .spec.timeoutSeconds
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          description: >-
+            BuraRunTask describes a single MCP tool backed by a Kubernetes
+            Job. The spec is converted into an MCP tool definition (tool name,
+            description and JSON Schema inputSchema); tool calls are executed
+            as batch/v1 Jobs in the configured execution namespace.
+          type: object
+          properties:
+            apiVersion:
+              description: APIVersion defines the versioned schema of this representation of an object.
+              type: string
+            kind:
+              description: Kind is a string value representing the REST resource this object represents.
+              type: string
+            metadata:
+              type: object
+            spec:
+              description: Specification of the MCP tool and the Job that executes it.
+              type: object
+              required:
+                - toolName
+                - description
+                - runner
+              properties:
+                toolName:
+                  description: >-
+                    MCP tool name exposed to agents (e.g. helm_lint,
+                    trivy_scan). Must be unique across all BuraRunTasks in
+                    the watched namespace.
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]*$'
+                description:
+                  description: >-
+                    Clear description used in the MCP tool definition so the
+                    LLM knows when and how to call the tool.
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                timeoutSeconds:
+                  description: >-
+                    Maximum runtime before the MCP server cancels and cleans
+                    up the Job. Also applied as the Job's
+                    activeDeadlineSeconds.
+                  type: integer
+                  format: int32
+                  minimum: 1
+                  maximum: 86400
+                  default: 300
+                ttlSecondsAfterFinished:
+                  description: >-
+                    Cleanup TTL applied to the batch/v1 Job after it finishes.
+                    Acts as a safety net; the MCP server deletes the Job as
+                    soon as logs are retrieved.
+                  type: integer
+                  format: int32
+                  minimum: 0
+                  maximum: 604800
+                  default: 60
+                maxOutputBytes:
+                  description: >-
+                    Tail-truncation limit for stdout/stderr returned to the
+                    agent so large logs do not overflow context windows.
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  maximum: 104857600
+                  default: 32768
+                workspace:
+                  description: >-
+                    Controls how the calling agent's RWX workspace
+                    PersistentVolumeClaim is mounted into the task container.
+                  type: object
+                  properties:
+                    enabled:
+                      description: Whether to mount the agent's workspace PVC.
+                      type: boolean
+                      default: true
+                    mountPath:
+                      description: Mount path inside the task container.
+                      type: string
+                      default: /workspace
+                      pattern: '^/.*'
+                    readOnly:
+                      description: >-
+                        Mount the PVC read-only when the task does not need
+                        to write files.
+                      type: boolean
+                      default: true
+                    subPath:
+                      description: Optional relative subpath within the PVC.
+                      type: string
+                      maxLength: 256
+                  additionalProperties: false
+                parameters:
+                  description: >-
+                    Typed inputs converted into the MCP tool's JSON Schema
+                    inputSchema and injected into the task container as
+                    environment variables.
+                  type: array
+                  items:
+                    description: Parameter is a typed tool input.
+                    type: object
+                    required:
+                      - name
+                      - type
+                      - description
+                      - envVar
+                    properties:
+                      name:
+                        description: Parameter key in MCP tool arguments.
+                        type: string
+                        minLength: 1
+                        maxLength: 64
+                        pattern: '^[a-zA-Z_][a-zA-Z0-9_]*$'
+                      type:
+                        description: JSON Schema type of the parameter.
+                        type: string
+                        enum:
+                          - string
+                          - integer
+                          - boolean
+                      description:
+                        description: Parameter description shown to the LLM.
+                        type: string
+                        minLength: 1
+                        maxLength: 2048
+                      required:
+                        description: Whether the parameter is required in the JSON Schema.
+                        type: boolean
+                        default: false
+                      default:
+                        description: Default value used when the caller omits the parameter.
+                        type: string
+                        maxLength: 4096
+                      envVar:
+                        description: >-
+                          Environment variable name injected into the task
+                          container. Values are validated before injection.
+                        type: string
+                        minLength: 1
+                        maxLength: 128
+                        pattern: '^[A-Za-z_][A-Za-z0-9_]*$'
+                    additionalProperties: false
+                runner:
+                  description: How the task Job executes.
+                  type: object
+                  required:
+                    - image
+                  properties:
+                    image:
+                      description: Container image to run.
+                      type: string
+                      minLength: 1
+                      maxLength: 512
+                    command:
+                      description: Container entrypoint override.
+                      type: array
+                      items:
+                        type: string
+                        maxLength: 4096
+                    args:
+                      description: Container args.
+                      type: array
+                      items:
+                        type: string
+                        maxLength: 4096
+                    serviceAccountName:
+                      description: >-
+                        Dedicated ServiceAccount for least-privilege execution.
+                      type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                    securityContext:
+                      description: Pod/container security settings.
+                      type: object
+                      properties:
+                        runAsUser:
+                          description: >-
+                            UID the task container runs as. When set, the pod
+                            securityContext also enforces runAsNonRoot.
+                          type: integer
+                          format: int64
+                          minimum: 0
+                          maximum: 2147483647
+                        fsGroup:
+                          description: >-
+                            GID applied to mounted volumes (e.g. the workspace
+                            PVC).
+                          type: integer
+                          format: int64
+                          minimum: 0
+                          maximum: 2147483647
+                      additionalProperties: false
+                    resources:
+                      description: >-
+                        Standard Kubernetes requests and limits for CPU and
+                        memory.
+                      type: object
+                      properties:
+                        requests:
+                          description: Minimum resources required by the task.
+                          type: object
+                          additionalProperties:
+                            anyOf:
+                              - type: integer
+                              - type: string
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        limits:
+                          description: Maximum resources available to the task.
+                          type: object
+                          additionalProperties:
+                            anyOf:
+                              - type: integer
+                              - type: string
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                      additionalProperties: false
+                  additionalProperties: false
+              additionalProperties: false

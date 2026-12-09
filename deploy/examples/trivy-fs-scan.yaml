@@ -1,0 +1,61 @@
+# Example BuraRunTask: security-scan the agent's workspace with trivy.
+#
+# The agent's workspace PVC (identified by the X-Bura-Workspace-Claim request
+# header) is mounted read-only at /workspace, and `trivy fs` reports
+# HIGH/CRITICAL findings for the scanned target. --exit-code 0 keeps the Job
+# successful when findings exist, so the findings are returned to the agent
+# as tool output rather than surfacing as a task failure.
+apiVersion: bura.io/v1alpha1
+kind: BuraRunTask
+metadata:
+  name: trivy-fs-scan
+  namespace: bura-system
+spec:
+  toolName: trivy_scan
+  description: >-
+    Run a trivy filesystem security scan over the agent workspace
+    (/workspace) and return HIGH and CRITICAL findings (vulnerabilities and
+    exposed secrets). Pass scan_target to narrow the scan to a subdirectory,
+    absolute or relative to /workspace. Use this before committing or
+    deploying files produced in the workspace.
+  timeoutSeconds: 600
+  maxOutputBytes: 65536
+  workspace:
+    enabled: true
+    mountPath: /workspace
+    readOnly: true
+  parameters:
+    - name: scan_target
+      type: string
+      description: >-
+        Directory to scan inside the workspace, absolute or relative to
+        /workspace. Defaults to the whole workspace.
+      default: "/workspace"
+      envVar: SCAN_TARGET
+  runner:
+    # The default aquasec/trivy image is Alpine-based and includes a POSIX
+    # shell; if you pin a distroless trivy image instead, drop the sh -c
+    # wrapper and pass the trivy arguments directly.
+    image: aquasec/trivy:0.58.0
+    command:
+      - /bin/sh
+      - -c
+    # SCAN_TARGET is injected by Kubernetes as an environment variable and is
+    # quoted here so paths containing spaces are handled safely. trivy needs
+    # a writable cache directory (the vulnerability database is downloaded on
+    # first use, so the Job pod requires egress to ghcr.io or a pre-seeded
+    # TRIVY_DB cache); /tmp is world-writable inside the container.
+    args:
+      - 'trivy fs --exit-code 0 --severity HIGH,CRITICAL --cache-dir /tmp/trivy-cache "${SCAN_TARGET}"'
+    # Least privilege: run as the nobody user. The workspace is mounted
+    # read-only, so no write access to the PVC is needed.
+    securityContext:
+      runAsUser: 65534
+      fsGroup: 65534
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: "2"
+        memory: 2Gi
