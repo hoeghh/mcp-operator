@@ -60,8 +60,8 @@ ASCII version:
 │   pod         │ ◀──────────────────────────────────────────── │   server     │
 └──────┬────────┘  progress / list_changed notifications        └──────┬───────┘
        │                                                               │ watch BuraRunTask
-       │ mount (RWX)                                     create Job / │ watch Pod / logs
-       │                                                         ▼    ▼
+       │ mount (RWX)                                      create Job / │ watch Pod / logs
+       │                                                           ▼   ▼
 ┌──────┴───────┐                                            ┌──────────────────┐
 │ RWX PVC      │◀────────── mount into task pod ────────────│  kube-apiserver  │
 │ workspace-   │                                            └──────────────────┘
