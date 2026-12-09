@@ -1,4 +1,4 @@
-# bura-mcp
+# MCP Operator
 
 > Warning, this is a proof of concept - Do not use in any way
 
