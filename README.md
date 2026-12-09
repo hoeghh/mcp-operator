@@ -56,8 +56,8 @@ ASCII version:
 
 ```
 ┌───────────────┐  tools/call (HTTP + X-Bura-Workspace-Claim)   ┌──────────────┐
-│   AI agent    │ ─────────────────────────────────────────────▶ │   bura-mcp   │
-│   pod         │ ◀───────────────────────────────────────────── │   server     │
+│   AI agent    │ ────────────────────────────────────────────▶ │   bura-mcp   │
+│   pod         │ ◀──────────────────────────────────────────── │   server     │
 └──────┬────────┘  progress / list_changed notifications        └──────┬───────┘
        │                                                               │ watch BuraRunTask
        │ mount (RWX)                                     create Job / │ watch Pod / logs
